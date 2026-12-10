@@ -18,38 +18,48 @@
 
 #include "netft_utils/netft_hardware_interface.hpp"
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <limits>
 #include <memory>
-#include <vector>
 #include <stdexcept>
+#include <vector>
 
-#include "hardware_interface/types/hardware_interface_type_values.hpp"
-#include "rclcpp/rclcpp.hpp"
+#include "rclcpp/logging.hpp"
 
 namespace netft_hardware_interface
 {
 using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
 
-CallbackReturn NetFTHardwareInterface::on_init(
-  const hardware_interface::HardwareInfo & info)
+CallbackReturn NetFTHardwareInterface::on_init(const hardware_interface::HardwareInfo & info)
 {
-  if (
-    hardware_interface::SensorInterface::on_init(info) !=
-    CallbackReturn::SUCCESS) {
+  if (hardware_interface::SensorInterface::on_init(info) != CallbackReturn::SUCCESS) {
     return CallbackReturn::ERROR;
   }
 
   ip_address_ = info_.hardware_parameters["address"];
+  mock_ = info_.hardware_parameters["mock"] == "true";
+
+  if (
+    info_.sensors.size() != 1 || info_.sensors[0].state_interfaces.size() < 6 ||
+    info_.sensors[0].state_interfaces.size() > 7) {
+    return CallbackReturn::ERROR;
+  }
 
   hw_sensor_states_.resize(
     info_.sensors[0].state_interfaces.size(), std::numeric_limits<double>::quiet_NaN());
 
+  if (mock_) {
+    return CallbackReturn::SUCCESS;
+  }
+
   RCLCPP_INFO_STREAM(
-  rclcpp::get_logger("NetFTHardwareInterface"), "Opening sensor at: " << ip_address_);
+    rclcpp::get_logger("NetFTHardwareInterface"), "Opening sensor at: " << ip_address_);
 
   try {
     ft_driver_ = std::make_unique<netft_rdt_driver::NetFTRDTDriver>(ip_address_);
-  } catch (const std::runtime_error& e) {
+  } catch (const std::runtime_error & e) {
     RCLCPP_ERROR_STREAM(
       rclcpp::get_logger("NetFTHardwareInterface"), "Failed to reach sensor at: " << ip_address_);
     throw e;
@@ -64,8 +74,9 @@ std::vector<hardware_interface::StateInterface> NetFTHardwareInterface::export_s
 
   // export sensor state interface
   for (uint i = 0; i < info_.sensors[0].state_interfaces.size(); i++) {
-    state_interfaces.emplace_back(hardware_interface::StateInterface(
-      info_.sensors[0].name, info_.sensors[0].state_interfaces[i].name, &hw_sensor_states_[i]));
+    state_interfaces.emplace_back(
+      hardware_interface::StateInterface(
+        info_.sensors[0].name, info_.sensors[0].state_interfaces[i].name, &hw_sensor_states_[i]));
   }
 
   return state_interfaces;
@@ -83,17 +94,28 @@ CallbackReturn NetFTHardwareInterface::on_deactivate(
   return CallbackReturn::SUCCESS;
 }
 
-hardware_interface::return_type NetFTHardwareInterface::read([[maybe_unused]] const rclcpp::Time & time, [[maybe_unused]] const rclcpp::Duration & period)
+hardware_interface::return_type NetFTHardwareInterface::read(
+  [[maybe_unused]] const rclcpp::Time & time, [[maybe_unused]] const rclcpp::Duration & period)
 {
-  geometry_msgs::msg::WrenchStamped wrench;
-  ft_driver_->getData(wrench);
-
-  hw_sensor_states_.at(0) = wrench.wrench.force.x;
-  hw_sensor_states_.at(1) = wrench.wrench.force.y;
-  hw_sensor_states_.at(2) = wrench.wrench.force.z;
-  hw_sensor_states_.at(3) = wrench.wrench.torque.x;
-  hw_sensor_states_.at(4) = wrench.wrench.torque.y;
-  hw_sensor_states_.at(5) = wrench.wrench.torque.z;
+  std::array<double, 7> sample{};
+  if (mock_) {
+    const auto & name = info_.sensors[0].name;
+    const double i = name == "ati_charlie" ? 1.0
+                     : name == "ati_delta" ? 2.0
+                     : name == "ati_echo"  ? 3.0
+                                           : 4.0;
+    sample = {
+      10 * i,
+      -2 * i,
+      3 * i,
+      4 * i,
+      -5 * i,
+      6 * i,
+      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()};
+  } else if (!ft_driver_->tryGetSample(sample)) {
+    return hardware_interface::return_type::OK;
+  }
+  std::copy_n(sample.begin(), hw_sensor_states_.size(), hw_sensor_states_.begin());
 
   return hardware_interface::return_type::OK;
 }

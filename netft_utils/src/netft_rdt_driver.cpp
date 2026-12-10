@@ -315,11 +315,16 @@ NetFTRDTDriver::NetFTRDTDriver(const std::string & address, const std::string & 
     startStreaming();
     if (waitForNewData()) break;
   }
+  bool received;
   {
     boost::unique_lock<boost::mutex> lock(mutex_);
-    if (packet_count_ == 0) {
-      throw std::runtime_error("No data received from NetFT device");
-    }
+    received = packet_count_ != 0;
+  }
+  if (!received) {
+    stop_recv_thread_ = true;
+    ::shutdown(socket_.native_handle(), SHUT_RD);
+    recv_thread_.join();
+    throw std::runtime_error("No data received from NetFT device");
   }
 }
 
@@ -328,9 +333,8 @@ NetFTRDTDriver::~NetFTRDTDriver()
   // TODO stop transmission,
   // stop thread
   stop_recv_thread_ = true;
-  if (!recv_thread_.timed_join(boost::posix_time::time_duration(0, 0, 1, 0))) {
-    recv_thread_.interrupt();
-  }
+  ::shutdown(socket_.native_handle(), SHUT_RD);
+  recv_thread_.join();
   socket_.close();
 }
 
@@ -445,12 +449,15 @@ void NetFTRDTDriver::recvThreadFunc()
           system_status_ = rdt_record.status_;
         }
         const auto seqdiff = static_cast<int32_t>(rdt_record.rdt_sequence_ - last_rdt_sequence_);
-        last_rdt_sequence_ = rdt_record.rdt_sequence_;
-        if (seqdiff < 1) {
+        if (packet_count_ != 0 && seqdiff < 1) {
           boost::unique_lock<boost::mutex> lock(mutex_);
           // Don't use data that is old
           ++out_of_order_count_;
         } else {
+          last_rdt_sequence_ = rdt_record.rdt_sequence_;
+          const double sample_time =
+            std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+              .count();
           tmp_data.header.stamp = rclcpp::Clock().now();
           tmp_data.header.frame_id = frame_id_;
           tmp_data.wrench.force.x = static_cast<double>(rdt_record.fx_) * force_scale_;
@@ -462,7 +469,19 @@ void NetFTRDTDriver::recvThreadFunc()
           {
             boost::unique_lock<boost::mutex> lock(mutex_);
             new_data_ = tmp_data;
-            lost_packets_ += (seqdiff - 1);
+            if (rdt_record.status_ == 0) {
+              latest_sample_ = {
+                tmp_data.wrench.force.x,
+                tmp_data.wrench.force.y,
+                tmp_data.wrench.force.z,
+                tmp_data.wrench.torque.x,
+                tmp_data.wrench.torque.y,
+                tmp_data.wrench.torque.z,
+                sample_time};
+            }
+            if (packet_count_ != 0) {
+              lost_packets_ += (seqdiff - 1);
+            }
             ++packet_count_;
             condition_.notify_all();
           }
@@ -484,6 +503,16 @@ void NetFTRDTDriver::getData(geometry_msgs::msg::WrenchStamped & data)
     boost::unique_lock<boost::mutex> lock(mutex_);
     data = new_data_;
   }
+}
+
+bool NetFTRDTDriver::tryGetSample(std::array<double, 7> & sample)
+{
+  const boost::unique_lock<boost::mutex> lock(mutex_, boost::try_to_lock);
+  if (!lock.owns_lock() || latest_sample_.back() == 0.0) {
+    return false;
+  }
+  sample = latest_sample_;
+  return true;
 }
 
 // TODO: diagnostics not implemented for ros2 yet

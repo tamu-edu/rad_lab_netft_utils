@@ -1,12 +1,13 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <xacro:macro name="netft_sensor_ros2_control" params="name ip_address">
+  <xacro:macro name="netft_sensor_ros2_control" params="name ip_address mock:='false'">
 
     <ros2_control name="${name}" type="sensor">
       <hardware>
         <plugin>netft_hardware_interface/NetFTHardwareInterface</plugin>
         <param name="address">${ip_address}</param>
+        <param name="mock">${'true' if mock in (True, 'true') else 'false'}</param>
       </hardware>
 
       <sensor name="${name}">
@@ -16,6 +17,7 @@
         <state_interface name="torque.x"/>
         <state_interface name="torque.y"/>
         <state_interface name="torque.z"/>
+        <state_interface name="sample_time"/>
       </sensor>
     </ros2_control>
   </xacro:macro>

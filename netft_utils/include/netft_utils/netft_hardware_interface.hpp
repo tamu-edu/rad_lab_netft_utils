@@ -38,22 +38,20 @@ public:
   RCLCPP_SHARED_PTR_DEFINITIONS(NetFTHardwareInterface)
 
   NETFT_HARDWARE_INTERFACE_PUBLIC
-  CallbackReturn on_init(
-    const hardware_interface::HardwareInfo & info) override;
+  CallbackReturn on_init(const hardware_interface::HardwareInfo & info) override;
 
   NETFT_HARDWARE_INTERFACE_PUBLIC
   std::vector<hardware_interface::StateInterface> export_state_interfaces() override;
 
   NETFT_HARDWARE_INTERFACE_PUBLIC
-  CallbackReturn on_activate(
-    const rclcpp_lifecycle::State & previous_state) override;
+  CallbackReturn on_activate(const rclcpp_lifecycle::State & previous_state) override;
 
   NETFT_HARDWARE_INTERFACE_PUBLIC
-  CallbackReturn on_deactivate(
-    const rclcpp_lifecycle::State & previous_state) override;
+  CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state) override;
 
   NETFT_HARDWARE_INTERFACE_PUBLIC
-  hardware_interface::return_type read(const rclcpp::Time & time, const rclcpp::Duration & period) override;
+  hardware_interface::return_type read(
+    const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 private:
   // Store the sensor states
@@ -62,6 +60,7 @@ private:
   // For talking to the sensor
   std::string ip_address_;
   std::unique_ptr<netft_rdt_driver::NetFTRDTDriver> ft_driver_;
+  bool mock_{false};
 };
 
 }  // namespace netft_hardware_interface
