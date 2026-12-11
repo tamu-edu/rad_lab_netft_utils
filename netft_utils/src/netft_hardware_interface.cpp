@@ -51,11 +51,13 @@ CallbackReturn NetFTHardwareInterface::on_init(const hardware_interface::Hardwar
     info_.sensors[0].state_interfaces.size(), std::numeric_limits<double>::quiet_NaN());
 
   if (mock_) {
+    RCLCPP_INFO(rclcpp::get_logger("NetFTHardwareInterface"),
+      "startup device=%s stage=netft_init outcome=mock", info_.name.c_str());
     return CallbackReturn::SUCCESS;
   }
 
   RCLCPP_INFO_STREAM(
-    rclcpp::get_logger("NetFTHardwareInterface"), "Opening sensor at: " << ip_address_);
+    rclcpp::get_logger("NetFTHardwareInterface"), "Opening " << info_.name << " at " << ip_address_);
 
   try {
     ft_driver_ = std::make_unique<netft_rdt_driver::NetFTRDTDriver>(ip_address_);

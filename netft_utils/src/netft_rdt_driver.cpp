@@ -35,6 +35,7 @@
 #include "netft_utils/netft_rdt_driver.h"
 
 #include <cstdint>
+#include <chrono>
 #include <exception>
 
 using boost::asio::ip::udp;
@@ -296,6 +297,16 @@ NetFTRDTDriver::NetFTRDTDriver(const std::string & address, const std::string & 
   last_rdt_sequence_(0),
   system_status_(0)
 {
+  using Clock = std::chrono::steady_clock;
+  const auto logger = rclcpp::get_logger("NetFTRDTDriver");
+  auto start = Clock::now();
+  const auto finish = [&](const char * stage, const char * outcome, int retries) {
+    RCLCPP_INFO(logger, "startup device=%s stage=%s end elapsed_ms=%.3f outcome=%s retries=%d",
+      address.c_str(), stage, std::chrono::duration<double, std::milli>(Clock::now() - start).count(),
+      outcome, retries);
+  };
+  RCLCPP_INFO(logger, "startup device=%s stage=netft_connect_calibrate start", address.c_str());
+  try {
   // Construct UDP socket
   const udp::endpoint netft_endpoint(boost::asio::ip::address_v4::from_string(address), RDT_PORT);
   socket_.open(udp::v4());
@@ -305,13 +316,23 @@ NetFTRDTDriver::NetFTRDTDriver(const std::string & address, const std::string & 
   if (!readCalibrationInformation(address)) {
     throw std::runtime_error("TCP Request for calibration information failed");
   }
+  } catch (...) {
+    finish("netft_connect_calibrate", "error", 0);
+    throw;
+  }
+  finish("netft_connect_calibrate", "ok", 0);
+
+  start = Clock::now();
+  RCLCPP_INFO(logger, "startup device=%s stage=netft_first_packet start", address.c_str());
 
   // Start receive thread
   recv_thread_ = boost::thread(&NetFTRDTDriver::recvThreadFunc, this);
 
   // Since start steaming command is sent with UDP packet,
   // the packet could be lost, retry startup 10 times before giving up
-  for (int i = 0; i < 10; ++i) {
+  int attempts = 0;
+  while (attempts < 10) {
+    ++attempts;
     startStreaming();
     if (waitForNewData()) break;
   }
@@ -320,6 +341,7 @@ NetFTRDTDriver::NetFTRDTDriver(const std::string & address, const std::string & 
     boost::unique_lock<boost::mutex> lock(mutex_);
     received = packet_count_ != 0;
   }
+  finish("netft_first_packet", received ? "ok" : "error", attempts - 1);
   if (!received) {
     stop_recv_thread_ = true;
     ::shutdown(socket_.native_handle(), SHUT_RD);
