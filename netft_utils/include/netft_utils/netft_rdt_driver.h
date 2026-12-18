@@ -35,6 +35,8 @@
 #ifndef NETFT_RDT_DRIVER
 #define NETFT_RDT_DRIVER
 
+#include <array>
+#include <atomic>
 #include <boost/asio.hpp>
 #include <boost/thread/condition.hpp>
 #include <boost/thread/mutex.hpp>
@@ -59,6 +61,7 @@ public:
 
   //! Get newest RDT data from netFT device
   void getData(geometry_msgs::msg::WrenchStamped & data);
+  bool tryGetSample(std::array<double, 7> & sample);
 
   // //! Add device diagnostics status wrapper
   // void diagnostics(diagnostic_updater::DiagnosticStatusWrapper &d);
@@ -90,7 +93,7 @@ protected:
   boost::mutex mutex_;
   boost::thread recv_thread_;
   boost::condition condition_;
-  volatile bool stop_recv_thread_;
+  std::atomic<bool> stop_recv_thread_;
   //! True if recv loop is still running
   bool recv_thread_running_;
   //! Set if recv thread exited because of error
@@ -98,6 +101,7 @@ protected:
 
   //! Newest data received from netft device
   geometry_msgs::msg::WrenchStamped new_data_;
+  std::array<double, 7> latest_sample_{};
   //! Count number of received <good> packets
   unsigned packet_count_;
   //! Count of lost RDT packets using RDT sequence number
